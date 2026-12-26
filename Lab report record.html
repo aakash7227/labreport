@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Lab report record</title>
+<meta name="claude:search" content="A lab report organizer for five computer science subjects. Create labs under a subject, upload several photos of each report at once, view them and delete them.">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@500;700&family=Source+Sans+3:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--bg:#eef2f7;--card:#fff;--ink:#14213d;--mute:#56617a;--line:#cdd6e4;--accent:#1f4fd1;--on:#fff;--bad:#b3261e;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#101522;--card:#192134;--ink:#e8ecf6;--mute:#a3adc4;--line:#33405c;--accent:#8aa8ff;--on:#0d1326;--bad:#ff9d94}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#101522;--card:#192134;--ink:#e8ecf6;--mute:#a3adc4;--line:#33405c;--accent:#8aa8ff;--on:#0d1326;--bad:#ff9d94}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:1rem/1.5 "Source Sans 3",system-ui,sans-serif}
+main{max-width:56rem;margin:auto;padding:1.5rem 1rem 3rem}
+h1,h2,h3{font-family:"Bricolage Grotesque",system-ui,sans-serif;line-height:1.2;margin:0}
+h1{font-size:2rem;margin-bottom:1rem}
+nav{display:flex;flex-wrap:wrap;gap:.4rem;border-bottom:2px solid var(--accent);padding-bottom:.75rem;margin-bottom:1.25rem}
+button,input,.add{font:inherit;border-radius:6px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:.5rem .8rem}
+button,.add{cursor:pointer;font-weight:600}
+button[aria-pressed=true],.primary,.add{background:var(--accent);border-color:var(--accent);color:var(--on)}
+:focus-visible,.add:focus-within{outline:3px solid var(--accent);outline-offset:2px}
+button:disabled{opacity:.5;cursor:default}
+form{display:flex;gap:.5rem;margin:1rem 0}
+form input{flex:1;min-width:0}
+article{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:1rem;margin-bottom:1rem}
+header{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center}
+header h3{flex:1;min-width:10rem;overflow-wrap:anywhere}
+.add input{position:absolute;opacity:0;width:1px;height:1px}
+.danger{color:var(--bad)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(8.5rem,1fr));gap:.6rem;margin-top:.75rem}
+figure{margin:0;display:flex;flex-direction:column;gap:.3rem}
+figure img{width:100%;aspect-ratio:3/4;object-fit:cover;border-radius:4px;border:1px solid var(--line);cursor:zoom-in}
+figure button{font-size:.9rem;padding:.25rem}
+p{color:var(--mute)}
+#status{min-height:1.5em;margin:0}
+dialog{border:0;padding:.5rem;background:var(--card);color:var(--ink);max-width:95vw;border-radius:8px}
+dialog img{display:block;max-width:100%;max-height:80vh;margin-bottom:.5rem}
+</style>
+</head>
+<body>
+<main>
+<h1>Lab report record</h1>
+<nav id="tabs" aria-label="Subjects"></nav>
+<h2 id="subject"></h2>
+<form id="form"><input id="name" placeholder="Lab title, e.g. Lab 1: Stack operations" aria-label="Lab title" maxlength="120" required><button class="primary" id="create" disabled>Create lab</button></form>
+<p id="status" role="status">Loading your labs…</p>
+<div id="list"></div>
+</main>
+<dialog id="viewer"><img id="big" alt="Lab report page"><form method="dialog"><button>Close photo</button></form></dialog>
+<script>
+const SUBJECTS=[["dsa","Data structure and algorithm"],["cg","Computer graphics"],["ca","Computer architecture"],["stats","Statistics"],["nm","Numerical method"]];
+const $=id=>document.getElementById(id);
+let current="dsa",labs=[],db=null,assets=null,loaded=false;
+const queue={};
+const say=t=>$("status").textContent=t;
+const el=(tag,props={},...kids)=>{const n=Object.assign(document.createElement(tag),props);n.append(...kids);return n};
+// Writes to one lab run one after another
+const chain=(id,job)=>queue[id]=(queue[id]||Promise.resolve()).then(job).catch(e=>say("That didn’t save: "+(e.message||e.code||"try again")));
+function confirmButton(label,action){
+  const b=el("button",{type:"button",className:"danger",textContent:label});
+  let t;
+  b.onclick=()=>{
+    if(b.dataset.sure){clearTimeout(t);b.disabled=true;action();return}
+    b.dataset.sure=1;b.textContent="Confirm delete";
+    t=setTimeout(()=>{delete b.dataset.sure;b.textContent=label},4000);
+  };
+  return b;
+}
+function render(){
+  $("tabs").replaceChildren(...SUBJECTS.map(([k,n])=>{
+    const c=labs.filter(l=>l.subject===k).length;
+    const b=el("button",{type:"button",textContent:loaded?`${n} (${c})`:n,onclick:()=>{current=k;render()}});
+    b.setAttribute("aria-pressed",k===current);return b;
+  }));
+  $("subject").textContent=SUBJECTS.find(s=>s[0]===current)[1];
+  const mine=labs.filter(l=>l.subject===current).sort((a,b)=>a.created-b.created);
+  $("list").replaceChildren(...mine.map(card));
+  if(loaded&&!mine.length)$("list").append(el("p",{textContent:"No labs yet. Type a title above and select Create lab."}));
+}
+function card(lab){
+  const head=el("header",{},el("h3",{textContent:lab.title}));
+  if(assets){
+    const input=el("input",{type:"file",accept:"image/*",multiple:true,onchange:()=>upload(lab.id,[...input.files])});
+    head.append(el("label",{className:"add"},"Add photos",input));
+  }
+  head.append(confirmButton("Delete lab",()=>removeLab(lab.id)));
+  const grid=el("div",{className:"grid"},...lab.photos.map((p,i)=>{
+    const img=el("img",{src:"/_blob/"+p,alt:`${lab.title}, photo ${i+1}`,loading:"lazy",tabIndex:0});
+    img.onclick=()=>{$("big").src=img.src;$("viewer").showModal()};
+    img.onkeydown=e=>{if(e.key==="Enter")img.onclick()};
+    return el("figure",{},img,confirmButton("Delete photo",()=>removePhoto(lab.id,p)));
+  }));
+  return el("article",{},head,lab.photos.length?grid:el("p",{textContent:"No photos yet."}));
+}
+const find=id=>labs.find(l=>l.id===id);
+const save=lab=>db.doc("labs/"+lab.id).set({subject:lab.subject,title:lab.title,created:lab.created,photos:lab.photos});
+async function upload(id,files){
+  let done=0,failed=0,why="";
+  for(const f of files){
+    say(`Uploading photo ${done+failed+1} of ${files.length}…`);
+    try{
+      const a=await assets.upload(f);
+      await chain(id,async()=>{
+        const lab=find(id);if(!lab)return;
+        const next={...lab,photos:[...lab.photos,a.id]};
+        await save(next);lab.photos=next.photos;render();
+      });
+      done++;
+    }catch(e){failed++;why=e.message||e.code||""}
+  }
+  say(failed?`Added ${done}, ${failed} failed. ${why}`:`Added ${done} photo${done===1?"":"s"}.`);
+}
+function removePhoto(id,p){
+  chain(id,async()=>{
+    const lab=find(id);if(!lab)return;
+    const next={...lab,photos:lab.photos.filter(x=>x!==p)};
+    await save(next);lab.photos=next.photos;render();
+    if(assets)await assets.delete(p);
+    say("Photo deleted.");
+  }).then(render);
+}
+function removeLab(id){
+  chain(id,async()=>{
+    const lab=find(id);if(!lab)return;
+    await db.doc("labs/"+id).delete();
+    labs=labs.filter(l=>l.id!==id);render();
+    if(assets)for(const p of lab.photos)await assets.delete(p);
+    say("Lab deleted.");
+  }).then(render);
+}
+$("form").onsubmit=async e=>{
+  e.preventDefault();
+  const title=$("name").value.trim();if(!title||!db)return;
+  const lab={id:Date.now().toString(36)+Math.random().toString(36).slice(2,7),subject:current,title,created:Date.now(),photos:[]};
+  $("name").value="";
+  await chain(lab.id,async()=>{await save(lab);if(!find(lab.id))labs.push(lab);render();say("Lab created.")});
+};
+render();
+(async()=>{
+  const fail=()=>say("Saved labs can’t be loaded here. Open this page while signed in to Claude.");
+  const timer=setTimeout(()=>say("Still loading. Check your connection."),10000);
+  try{
+    db=await window.claude?.use("db");
+    assets=await window.claude?.use("assets");
+    if(!db){clearTimeout(timer);return fail()}
+    db.collection("labs").onSnapshot(s=>{
+      clearTimeout(timer);
+      labs=s.docs.map(d=>({photos:[],...d.data(),id:d.id}));
+      if(!loaded){loaded=true;$("create").disabled=false;say("")}
+      render();
+    },()=>{clearTimeout(timer);fail()});
+  }catch(e){clearTimeout(timer);fail()}
+})();
+</script>
+</body>
+</html>
